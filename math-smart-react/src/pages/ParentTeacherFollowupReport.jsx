@@ -1,19 +1,35 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
+import { getParentLinkedChildren } from '../services/dbService';
 import { readStorageJson, writeStorageJson } from '../utils/platformHelpers';
 import { playSuccessChime } from '../utils/soundEffects';
 import { Breadcrumb } from '../components/Breadcrumb';
 
 export const ParentTeacherFollowupReport = () => {
-  const { setCurrentScreen, showToast } = useApp();
+  const { showToast } = useApp();
   const { role, user } = useAuth();
+  const [linkedChildName, setLinkedChildName] = useState('الطالب المرتبط بحسابك');
   const [showMeetingModal, setShowMeetingModal] = useState(false);
   const [parentNote, setParentNote] = useState('');
   const [selectedMeetingTime, setSelectedMeetingTime] = useState('الثلاثاء 04:30 مساءً (عن بُعد)');
   const [meetingTopic, setMeetingTopic] = useState('');
   const [notesHistory, setNotesHistory] = useState(() => readStorageJson('math_smart_parent_notes_v1', []));
   const [meetingsHistory, setMeetingsHistory] = useState(() => readStorageJson('math_smart_meetings_v1', []));
+
+  useEffect(() => {
+    let mounted = true;
+    const loadLinked = async () => {
+      if (role === 'parent' && user?.id) {
+        const res = await getParentLinkedChildren(user.id);
+        if (mounted && res.success && res.data?.[0]?.student?.full_name) {
+          setLinkedChildName(res.data[0].student.full_name);
+        }
+      }
+    };
+    loadLinked();
+    return () => { mounted = false; };
+  }, [role, user?.id]);
 
   useEffect(() => {
     writeStorageJson('math_smart_parent_notes_v1', notesHistory);
@@ -66,8 +82,8 @@ export const ParentTeacherFollowupReport = () => {
           },
           { label: 'متابعة نواتج تعلّم الطالب', icon: '📋' }
         ]}
-        backTo={role === 'admin' ? '07' : role === 'parent' ? 'hub' : '02'}
-        backLabel={role === 'admin' ? 'إدارة السجلات (07)' : role === 'parent' ? 'الرئيسية' : 'لوحة المعلم (02)'}
+        backTo={role === 'admin' ? '07' : role === 'parent' ? '16' : '02'}
+        backLabel={role === 'admin' ? 'إدارة السجلات' : role === 'parent' ? 'لوحة ولي الأمر' : 'لوحة المعلم'}
         tag="متابعة الأسرة"
       />
 
@@ -76,9 +92,9 @@ export const ParentTeacherFollowupReport = () => {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
               <span className="badge badge-success">تقرير دوري معتمد</span>
-              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>الفصل الدراسي الأول - الأسبوع التاسع</span>
+              <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>متابعة الأداء والمهام</span>
             </div>
-            <h1 className="hero-title">تقرير متابعة الطالب: فهد عبدالعزيز السالم</h1>
+            <h1 className="hero-title">تقرير متابعة الطالب: {linkedChildName}</h1>
             <p className="hero-subtitle">
               التواصل التكاملي بين المعلم وولي الأمر لمتابعة نواتج التعلم وسلوك التفكير الرياضي
             </p>

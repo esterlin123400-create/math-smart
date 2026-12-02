@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
+import { getTeacherStudents } from '../services/dbService';
 import { readStorageJson, writeStorageJson } from '../utils/platformHelpers';
 import { playSuccessChime } from '../utils/soundEffects';
 import { Breadcrumb } from '../components/Breadcrumb';
@@ -13,12 +14,37 @@ const INITIAL_ASSIGNMENTS = [
 
 export const TeacherDashboard = () => {
   const { setCurrentScreen, showToast } = useApp();
-  const { user } = useAuth();
-  const [selectedClass, setSelectedClass] = useState('6A');
+  const { user, isLiveBackend } = useAuth();
+  const [selectedClass, setSelectedClass] = useState('ALL');
   const [showAddModal, setShowAddModal] = useState(false);
   const [assignmentTitle, setAssignmentTitle] = useState('');
   const [targetClass, setTargetClass] = useState('فصل 6A (الرياضيات المتقدمة)');
   const [assignments, setAssignments] = useState(() => readStorageJson('math_smart_assignments_v1', INITIAL_ASSIGNMENTS));
+  const [students, setStudents] = useState([]);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadLinkedStudents = async () => {
+      if (!isLiveBackend || !user?.id) return;
+      const res = await getTeacherStudents(user.id);
+      if (mounted && res.success && Array.isArray(res.data)) {
+        const mapped = res.data
+          .filter(row => row.student)
+          .map((row, idx) => ({
+            id: row.student.id || idx,
+            name: row.student.full_name,
+            class: row.student.grade || '6A',
+            progress: Math.min(100, Math.round((row.student.xp || 100) / 30)),
+            status: (row.student.accuracy ?? 90) >= 85 ? 'متميز' : 'جيد جداً',
+            lastActivity: 'متصل بالمنصة',
+            score: `${row.student.accuracy ?? 90}%`
+          }));
+        setStudents(mapped);
+      }
+    };
+    loadLinkedStudents();
+    return () => { mounted = false; };
+  }, [isLiveBackend, user?.id]);
 
   useEffect(() => {
     writeStorageJson('math_smart_assignments_v1', assignments);
@@ -27,18 +53,10 @@ export const TeacherDashboard = () => {
   const activeAssignmentsCount = assignments.filter(a => a.active).length;
 
   const stats = [
-    { label: 'إجمالي الطلاب المسجلين', value: '96 طالباً', icon: '👨‍🎓', color: '#38bdf8', change: '+12 هذا الشهر' },
-    { label: 'متوسط نسبة الإتقان', value: '88.4%', icon: '📈', color: '#10b981', change: '+4.2% تحسن عام' },
+    { label: 'إجمالي الطلاب المرتبطين بك', value: `${students.length} طالب`, icon: '👨‍🎓', color: '#38bdf8', change: 'مسجلون في فصولك' },
+    { label: 'متوسط نسبة الإتقان', value: students.length ? `${Math.round(students.reduce((a, s) => a + s.progress, 0) / students.length)}%` : '—', icon: '📈', color: '#10b981', change: 'حساب فوري لفصولك' },
     { label: 'الاختبارات والتقييمات النشطة', value: `${activeAssignmentsCount} اختبارات`, icon: '📝', color: '#fb923c', change: `${assignments.length} إجمالي المرسلة` },
-    { label: 'التحديات المباشرة اليوم', value: '14 جولة', icon: '⚡', color: '#f59e0b', change: 'معدل تنافسي عالي' }
-  ];
-
-  const students = [
-    { id: 1, name: 'فهد عبدالعزيز السالم', class: '6A', progress: 94, status: 'متميز', lastActivity: 'قبل 10 دقائق', score: '92%' },
-    { id: 2, name: 'سارة فهد الخالدي', class: '6A', progress: 96, status: 'متفوقة جداً', lastActivity: 'قبل نصف ساعة', score: '98%' },
-    { id: 3, name: 'ريان خالد القحطاني', class: '6A', progress: 84, status: 'جيد جداً', lastActivity: 'منذ ساعتين', score: '84%' },
-    { id: 4, name: 'عمر ماجد الدوسري', class: '6B', progress: 72, status: 'يحتاج متابعة', lastActivity: 'يوم أمس', score: '70%' },
-    { id: 5, name: 'نورة محمد الغامدي', class: '6B', progress: 90, status: 'متميزة', lastActivity: 'قبل 4 ساعات', score: '91%' }
+    { label: 'مقرراتك الدراسية', value: '12 وحدة', icon: '📚', color: '#f59e0b', change: 'مناهج معتمدة' }
   ];
 
   const filteredStudents = selectedClass === 'ALL' ? students : students.filter(s => s.class === selectedClass);
@@ -195,7 +213,14 @@ export const TeacherDashboard = () => {
               </tr>
             </thead>
             <tbody>
-              {filteredStudents.map(student => (
+              {filteredStudents.length === 0 ? (
+                <tr>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)' }}>
+                    لا يوجد طلاب مرتبطون بفصولك في قاعدة البيانات حتى الآن.
+                  </td>
+                </tr>
+              ) : (
+                filteredStudents.map(student => (
                 <tr key={student.id}>
                   <td style={{ fontWeight: '800', color: 'var(--text-heading)' }}>{student.name}</td>
                   <td><span className="badge badge-primary">{student.class}</span></td>
@@ -218,8 +243,8 @@ export const TeacherDashboard = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        setCurrentScreen('01');
-                        showToast(`جاري فتح التقييم الذكي للطالب ${student.name}`, 'info');
+                        setCurrentScreen('08');
+                        showToast(`جاري فتح التقرير الأكاديمي للطالب ${student.name}`, 'info');
                       }}
                       style={{
                         padding: '6px 12px',
@@ -236,7 +261,7 @@ export const TeacherDashboard = () => {
                     </button>
                   </td>
                 </tr>
-              ))}
+              )))}
             </tbody>
           </table>
         </div>

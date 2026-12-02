@@ -1,9 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
-import { mockRecordsList } from '../data/mockData';
-import { getAllQuizResults } from '../services/dbService';
-import { readStorageJson, writeStorageJson } from '../utils/platformHelpers';
+import { getAuthorizedQuizResults } from '../services/dbService';
 import { playSuccessChime } from '../utils/soundEffects';
 import { Breadcrumb } from '../components/Breadcrumb';
 
@@ -16,8 +14,8 @@ const STATUS_META = {
 
 export const RecordsManagement = () => {
   const { setCurrentScreen, showToast } = useApp();
-  const { role } = useAuth();
-  const [records, setRecords] = useState(() => readStorageJson('math_smart_records_v1', mockRecordsList));
+  const { role, isLiveBackend } = useAuth();
+  const [records, setRecords] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterActivity, setFilterActivity] = useState('ALL');
   const [selectedRecord, setSelectedRecord] = useState(null);
@@ -31,9 +29,41 @@ export const RecordsManagement = () => {
     status: 'متميز'
   });
 
+  const handleRefreshRecords = useCallback(async () => {
+    if (!isLiveBackend) {
+      setRecords([]);
+      return;
+    }
+    setSyncing(true);
+    const res = await getAuthorizedQuizResults();
+    setSyncing(false);
+
+    if (res.success && Array.isArray(res.data)) {
+      const mapped = res.data.map(row => {
+        const pct = `${row.score ?? 0}%`;
+        const status = (row.score ?? 0) >= 90 ? 'متميز' : (row.score ?? 0) >= 80 ? 'جيد جداً' : 'يحتاج تدريب';
+        const meta = STATUS_META[status];
+        return {
+          id: `SB-${String(row.id).slice(0, 4).toUpperCase()}`,
+          studentName: row.profiles?.full_name || 'طالب مسجل',
+          grade: row.grade || row.profiles?.grade || 'الصف السادس',
+          date: String(row.created_at || '').slice(0, 10),
+          activity: row.exam_title || 'تقييم ذكي',
+          result: pct,
+          status,
+          color: meta.color,
+          badgeType: meta.badgeType
+        };
+      });
+      setRecords(mapped);
+    } else {
+      showToast(res.error || 'تعذر مزامنة السجلات المصرح بها.', 'warning');
+    }
+  }, [isLiveBackend, showToast]);
+
   useEffect(() => {
-    writeStorageJson('math_smart_records_v1', records);
-  }, [records]);
+    handleRefreshRecords();
+  }, [handleRefreshRecords]);
 
   const filteredRecords = records.filter(r => {
     const matchesSearch = r.studentName.includes(searchTerm) || r.id.includes(searchTerm) || r.grade.includes(searchTerm);
@@ -73,56 +103,6 @@ export const RecordsManagement = () => {
     setRecords(prev => prev.map(r => (r.id === id ? { ...r, status: nextStatus, color: meta.color, badgeType: meta.badgeType } : r)));
     setSelectedRecord(prev => (prev && prev.id === id ? { ...prev, status: nextStatus, color: meta.color, badgeType: meta.badgeType } : prev));
     showToast(`تم تحديث حالة السجل #${id} إلى "${nextStatus}"`, 'success');
-  };
-
-  const handleRefreshRecords = async () => {
-    setSyncing(true);
-    const res = await getAllQuizResults();
-    setSyncing(false);
-
-    if (res.mode !== 'demo' && res.success && res.data.length > 0) {
-      const mapped = res.data.map(row => {
-        const pct = `${row.score ?? 0}%`;
-        const status = (row.score ?? 0) >= 90 ? 'متميز' : (row.score ?? 0) >= 80 ? 'جيد جداً' : 'يحتاج تدريب';
-        const meta = STATUS_META[status];
-        return {
-          id: `SB-${String(row.id).slice(0, 4).toUpperCase()}`,
-          studentName: row.profiles?.full_name || 'طالب مسجل',
-          grade: row.grade || 'الصف السادس',
-          date: String(row.created_at || '').slice(0, 10),
-          activity: row.exam_title || 'تقييم ذكي',
-          result: pct,
-          status,
-          color: meta.color,
-          badgeType: meta.badgeType
-        };
-      });
-      setRecords(mapped);
-      showToast(`تمت مزامنة ${mapped.length} سجل من قاعدة بيانات Supabase!`, 'success');
-      return;
-    }
-
-    const latestLocal = readStorageJson('math_smart_latest_result_v1', null);
-    if (latestLocal && latestLocal.examTitle) {
-      const scoreVal = Number(latestLocal.score) || 0;
-      const status = scoreVal >= 90 ? 'متميز' : scoreVal >= 80 ? 'جيد جداً' : 'يحتاج تدريب';
-      const meta = STATUS_META[status];
-      const latestRec = {
-        id: `REC-LOC-${latestLocal.completedAt || 'NEW'}`,
-        studentName: 'فهد عبدالعزيز السالم (جلسة حديثة)',
-        grade: latestLocal.grade || 'الصف السادس',
-        date: latestLocal.completedAt || new Date().toISOString().slice(0, 10),
-        activity: latestLocal.examTitle,
-        result: `${scoreVal}%`,
-        status,
-        color: meta.color,
-        badgeType: meta.badgeType
-      };
-      setRecords(prev => (prev.some(r => r.id === latestRec.id) ? prev : [latestRec, ...prev]));
-    } else if (records.length === 0) {
-      setRecords(mockRecordsList);
-    }
-    showToast('تم تحديث ومزامنة السجلات بنجاح!', 'success');
   };
 
   const escapeCsvCell = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;

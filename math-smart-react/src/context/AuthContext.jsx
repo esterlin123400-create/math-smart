@@ -1,446 +1,473 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
-import { mockUserData } from '../data/mockData';
 import { supabase, isSupabaseConfigured } from '../services/supabaseClient';
+import {
+  normalizeRole,
+  getDefaultDashboardPath,
+  getRoleNameArabic,
+  canAccessScreen,
+  canRoleAccessPath,
+  ROLE_META
+} from '../config/rbac';
 
-const AUTH_STORAGE_KEY = 'math_smart_demo_user_v1';
+const LEGACY_STORAGE_KEYS = [
+  'math_smart_demo_user_v1',
+  'math_smart_latest_result_v1',
+  'math_smart_solved_problems_v1',
+  'math_smart_problem_answers_v1',
+  'math_smart_problems_xp_v1'
+];
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
 export const isValidUuid = (value) => typeof value === 'string' && UUID_REGEX.test(value);
 
-export const ROLE_PERMISSIONS = {
-  admin: {
-    name: 'مدير النظام (مستخدم النظام)',
-    category: 'إدارة النظام',
-    home: '07',
-    allowedScreens: ['hub', '07', '08', '02', '12', '16', '17', '18', '11', '06', '01', '09', '03', '13', '10', '14', '04', '05', '15'],
-    deniedMessage: 'لكامل الصلاحيات كمدير نظام، يمكنك إدارة السجلات المركزية ومتابعة أداء المنظومة.'
-  },
-  supervisor: {
-    name: 'مشرف تربوي (مستخدم النظام)',
-    category: 'إدارة النظام',
-    home: '02',
-    allowedScreens: ['hub', '02', '07', '08', '16', '17', '09', '01', '03', '12', '06', '11', '18', '10', '14', '05'],
-    deniedMessage: 'هذه الصفحة مخصصة لحسابات الطلاب الشخصية. بصفتك مشرفاً تربوياً، تتوفر لك لوحة القيادة وإدارة السجلات المركزية والتقارير الأكاديمية.'
-  },
-  teacher: {
-    name: 'معلم رياضيات',
-    category: 'الكادر التعليمي',
-    home: '02',
-    allowedScreens: ['hub', '02', '07', '08', '16', '17', '09', '01', '03', '12', '06', '11', '18', '10', '14', '05'],
-    deniedMessage: 'هذه الصفحة مخصصة لحسابات الطلاب الشخصية. بصفتك معلماً، تتوفر لك لوحة تحكم المعلم الشاملة لإدارة الفصول ومتابعة الطلاب.'
-  },
-  student: {
-    name: 'طالب (المستخدم العادي)',
-    category: 'المستخدم العادي',
-    home: '13',
-    allowedScreens: ['hub', '13', '09', '03', '17', '01', '12', '06', '11', '18', '04', '05', '15'],
-    deniedMessage: 'منطقة إدارية محمية! هذه الصفحة مخصصة حصرياً لـ مدير النظام (مستخدم النظام) والكادر التعليمي لإدارة السجلات والتقارير. بصفتك مستخدماً عادياً (طالباً)، يمكنك الوصول لمساحات التعلّم والمسائل والتحديات.'
-  },
-  parent: {
-    name: 'ولي أمر',
-    category: 'الأسرة والمتابعة',
-    home: '16',
-    allowedScreens: ['hub', '16', '01', '17', '06', '11', '18', '05'],
-    deniedMessage: 'هذه الصفحة مخصصة للطلاب أو إدارة النظام فقط. بصفتك ولي أمر، يمكنك متابعة أداء وتقارير ابنك والتواصل مع المعلم عبر بوابة ولي الأمر.'
-  },
-  guest: {
-    name: 'زائر المنصة',
-    category: 'زائر',
-    home: 'hub',
-    allowedScreens: ['hub', '04', '05', '10', '14', '15', '18', '17', '06'],
-    deniedMessage: 'يتطلب الوصول إلى هذه الصفحة تسجيل الدخول كطالب أو كمدير نظام أو كمعلم أو ولي أمر.'
+const clearSessionCaches = () => {
+  if (typeof window === 'undefined') return;
+  try {
+    LEGACY_STORAGE_KEYS.forEach((k) => window.localStorage.removeItem(k));
+  } catch {
+    // Ignore storage cleanup errors
   }
 };
 
-export const canAccessScreen = (screenId, userRole = 'guest') => {
-  const config = ROLE_PERMISSIONS[userRole];
-  if (!config) return screenId === 'hub';
-  return config.allowedScreens.includes(screenId);
-};
-
-export const getDefaultDashboard = (userRole = 'student') => {
-  return ROLE_PERMISSIONS[userRole]?.home || 'hub';
-};
-
-export const getRoleNameArabic = (userRole = 'student') => {
-  return ROLE_PERMISSIONS[userRole]?.name || userRole;
-};
-
-/**
- * @typedef {Record<string, any>} AuthUser
- * @typedef {{
- *   role: string,
- *   user: AuthUser,
- *   loading: boolean,
- *   error: string | null,
- *   isLiveBackend: boolean,
- *   loginAs: (newRole: string) => void,
- *   logout: () => Promise<void>,
- *   updateProfile: (fields: Record<string, any>) => Promise<void>,
- *   loginWithSupabase: (email: string, password: string) => Promise<{ success: boolean, user?: any, mode?: string, error?: string }>,
- *   registerWithSupabase: (payload: Record<string, any>) => Promise<{ success: boolean, user?: any, mode?: string, error?: string, requiresEmailConfirmation?: boolean }>,
- *   resetPassword: (email: string) => Promise<{ success: boolean, mode?: string, error?: string }>,
- *   updatePassword: (currentPassword: string, newPassword: string) => Promise<{ success: boolean, mode?: string, error?: string }>
- * }} AuthContextValue
- */
-
-/** @type {React.Context<AuthContextValue>} */
 const AuthContext = createContext({
-  role: 'student',
-  user: mockUserData.student,
-  loading: false,
-  error: null,
+  role: 'guest',
+  accountStatus: 'active',
+  user: null,
+  session: null,
+  isAuthenticated: false,
+  authLoading: true,
+  authError: null,
   isLiveBackend: isSupabaseConfigured,
-  loginAs: () => {},
   logout: async () => {},
-  updateProfile: async () => {},
+  refreshProfile: async () => null,
+  updateProfile: async () => ({ success: false }),
   loginWithSupabase: async () => ({ success: false }),
   registerWithSupabase: async () => ({ success: false }),
   resetPassword: async () => ({ success: false }),
-  updatePassword: async () => ({ success: false })
+  updatePassword: async () => ({ success: false }),
+  canAccessScreen,
+  canRoleAccessPath,
+  getDefaultDashboardPath,
+  getRoleNameArabic
 });
 
-const getInitialAuth = () => {
-  try {
-    if (typeof window !== 'undefined' && !isSupabaseConfigured) {
-      const saved = window.localStorage.getItem(AUTH_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && parsed.user && parsed.role) {
-          return parsed;
-        }
-      }
-    }
-  } catch {
-    // Fallback to default student
-  }
-  return { role: 'student', user: mockUserData.student };
-};
-
 export const AuthProvider = ({ children }) => {
-  const initialAuth = useMemo(() => getInitialAuth(), []);
-  const [role, setRole] = useState(initialAuth.role);
-  const [user, setUser] = useState(initialAuth.user);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [session, setSession] = useState(null);
+  const [role, setRole] = useState('guest');
+  const [accountStatus, setAccountStatus] = useState('active');
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(Boolean(isSupabaseConfigured));
+  const [authError, setAuthError] = useState(null);
   const isLiveBackend = isSupabaseConfigured;
 
-  // Persist demo session in localStorage so progress survives page reload
-  useEffect(() => {
-    if (!isLiveBackend) {
-      try {
-        window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ role, user }));
-      } catch {
-        // Ignore storage errors
-      }
-    }
-  }, [role, user, isLiveBackend]);
-
-  // Fetch full profile from Supabase profiles table
-  const fetchProfile = useCallback(async (userId, userEmail) => {
-    if (!supabase || !isValidUuid(userId)) return;
-    try {
-      const { data, error: profileError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single();
-
-      if (profileError && profileError.code !== 'PGRST116') {
-        throw profileError;
-      }
-
-      if (data) {
-        setRole(data.role || 'student');
-        setUser({
-          id: data.id,
-          email: data.email || userEmail,
-          name: data.full_name || 'بطل الرياضيات',
-          role: data.role || 'student',
-          grade: data.grade || 'الصف السادس الابتدائي',
-          school: data.school || 'مدرسة رواد المعرفة',
-          xp: data.xp ?? 100,
-          level: data.level ?? 1,
-          streak: data.streak ?? 1,
-          accuracy: data.accuracy ?? 95,
-          avatar: data.avatar_url || '/assets/avatar_fahad_hero.svg',
-          badges: mockUserData.student.badges
-        });
-      }
-    } catch (err) {
-      console.error('Error fetching profile from Supabase:', err);
-    }
+  const resetToGuest = useCallback(() => {
+    setSession(null);
+    setRole('guest');
+    setAccountStatus('active');
+    setUser(null);
   }, []);
 
-  // Initialize and listen to Supabase auth state if configured
-  useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
+  // Fetch authoritative role & status exclusively from public.profiles
+  const fetchAuthoritativeProfile = useCallback(async (authUser) => {
+    if (!supabase || !authUser || !isValidUuid(authUser.id)) {
+      resetToGuest();
+      return null;
+    }
 
-    const checkSession = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('id, email, full_name, role, status, grade, school, parent_phone, avatar_url, xp, level, streak, accuracy')
+        .eq('id', authUser.id)
+        .single();
+
+      if (error) {
+        throw error;
+      }
+
+      if (!data) {
+        resetToGuest();
+        return null;
+      }
+
+      const verifiedRole = normalizeRole(data.role);
+      const verifiedStatus = data.status || 'active';
+
+      if (verifiedRole === 'guest') {
+        resetToGuest();
+        return null;
+      }
+
+      const mappedUser = {
+        id: data.id,
+        email: data.email || authUser.email,
+        name: data.full_name || authUser.email?.split('@')[0] || 'مستخدم المنصة',
+        role: verifiedRole,
+        status: verifiedStatus,
+        grade: data.grade || 'الصف السادس الابتدائي',
+        school: data.school || 'مدرسة رواد المعرفة',
+        parentPhone: data.parent_phone || '',
+        xp: data.xp ?? 100,
+        level: data.level ?? 1,
+        streak: data.streak ?? 1,
+        accuracy: data.accuracy ?? 95,
+        avatar: data.avatar_url || '/assets/avatar_fahad_hero.svg'
+      };
+
+      setRole(verifiedRole);
+      setAccountStatus(verifiedStatus);
+      setUser(mappedUser);
+      setAuthError(null);
+
+      return mappedUser;
+    } catch (err) {
+      console.error('Failed to verify authoritative profile:', err);
+      setAuthError('تعذر التحقق من صلاحيات الحساب من الخادم.');
+      resetToGuest();
+      return null;
+    }
+  }, [resetToGuest]);
+
+  // Initialize and keep Supabase session synchronized
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      resetToGuest();
+      setAuthLoading(false);
+      return;
+    }
+
+    let isMounted = true;
+
+    const verifySession = async () => {
       try {
-        setLoading(true);
-        const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+        setAuthLoading(true);
+        const { data: { session: activeSession }, error: sessionError } = await supabase.auth.getSession();
         if (sessionError) throw sessionError;
 
-        if (session?.user) {
-          await fetchProfile(session.user.id, session.user.email);
+        if (!isMounted) return;
+
+        if (activeSession?.user) {
+          setSession(activeSession);
+          await fetchAuthoritativeProfile(activeSession.user);
+        } else {
+          resetToGuest();
         }
       } catch (err) {
-        console.warn('Supabase session fetch notice:', err.message);
+        console.warn('Session verification notice:', err.message);
+        if (isMounted) resetToGuest();
       } finally {
-        setLoading(false);
+        if (isMounted) setAuthLoading(false);
       }
     };
 
-    checkSession();
+    verifySession();
 
-    const { data: authListener } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      if (session?.user) {
-        await fetchProfile(session.user.id, session.user.email);
-      } else {
-        setRole('guest');
-        setUser({
-          name: 'زائر المنصة',
-          role: 'guest',
-          avatar: '/assets/avatar_robot.svg'
-        });
+    const { data: authListener } = supabase.auth.onAuthStateChange(async (event, nextSession) => {
+      if (!isMounted) return;
+
+      if (event === 'SIGNED_OUT' || !nextSession?.user) {
+        clearSessionCaches();
+        resetToGuest();
+        setAuthLoading(false);
+        return;
+      }
+
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        setSession(nextSession);
+        await fetchAuthoritativeProfile(nextSession.user);
+        setAuthLoading(false);
       }
     });
 
     return () => {
+      isMounted = false;
       authListener?.subscription?.unsubscribe();
     };
-  }, [fetchProfile]);
+  }, [fetchAuthoritativeProfile, resetToGuest]);
 
-  const loginAs = useCallback((newRole) => {
-    setRole(newRole);
-    if (newRole === 'student') {
-      setUser(mockUserData.student);
-    } else if (newRole === 'admin') {
-      setUser(mockUserData.admin);
-    } else if (newRole === 'teacher') {
-      setUser(mockUserData.teacher);
-    } else if (newRole === 'parent') {
-      setUser(mockUserData.parent);
-    } else if (newRole === 'supervisor') {
-      setUser({
-        ...mockUserData.teacher,
-        role: 'supervisor',
-        title: 'مشرف تربوي رياضيات'
-      });
-    } else {
-      setUser({
-        name: 'زائر المنصة',
-        role: 'guest',
-        avatar: '/assets/avatar_robot.svg'
-      });
-    }
-  }, []);
+  const refreshProfile = useCallback(async () => {
+    if (!supabase || !session?.user) return null;
+    return fetchAuthoritativeProfile(session.user);
+  }, [session, fetchAuthoritativeProfile]);
 
   const updateProfile = useCallback(async (fields) => {
-    setUser(prev => {
-      const next = { ...prev, ...fields };
-      if (typeof fields.xp === 'number' && fields.level === undefined) {
-        next.level = Math.max(1, Math.floor(fields.xp / 500) + 1);
-      }
-      return next;
-    });
-
-    if (isSupabaseConfigured && supabase) {
-      try {
-        let targetId = isValidUuid(fields?.id) ? fields.id : (isValidUuid(user?.id) ? user.id : null);
-        if (!targetId) {
-          const { data: authData } = await supabase.auth.getUser();
-          targetId = isValidUuid(authData?.user?.id) ? authData.user.id : null;
-        }
-        if (!targetId) return;
-
-        const payload = { updated_at: new Date().toISOString() };
-        if (fields.name !== undefined) payload.full_name = fields.name;
-        if (fields.grade !== undefined) payload.grade = fields.grade;
-        if (fields.school !== undefined) payload.school = fields.school;
-        if (fields.avatar !== undefined) payload.avatar_url = fields.avatar;
-        if (fields.xp !== undefined) payload.xp = fields.xp;
-        if (fields.streak !== undefined) payload.streak = fields.streak;
-
-        await supabase
-          .from('profiles')
-          .update(payload)
-          .eq('id', targetId);
-      } catch (err) {
-        console.warn('Could not sync profile to Supabase:', err);
-      }
-    }
-  }, [user?.id]);
-
-  // Real Email/Password Registration
-  const registerWithSupabase = useCallback(async ({ email, password, fullName, role: userRole = 'student', grade, school, avatarUrl, parentPhone }) => {
-    if (!isSupabaseConfigured || !supabase) {
-      loginAs(userRole);
-      await updateProfile({ name: fullName, grade, school, avatar: avatarUrl, email, parentPhone });
-      return { success: true, mode: 'demo' };
+    if (!isSupabaseConfigured || !supabase || !isValidUuid(user?.id)) {
+      return { success: false, error: 'يجب تسجيل الدخول لتحديث الملف الشخصي.' };
     }
 
     try {
-      setLoading(true);
-      setError(null);
-      const { data, error: authError } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          data: {
-            full_name: fullName,
-            role: userRole,
-            grade,
-            school,
-            avatar_url: avatarUrl,
-            parent_phone: parentPhone
-          }
-        }
+      // Never send role, status, xp, or level from client updates
+      const payload = { updated_at: new Date().toISOString() };
+      if (fields.name !== undefined) payload.full_name = String(fields.name).trim();
+      if (fields.grade !== undefined) payload.grade = fields.grade;
+      if (fields.school !== undefined) payload.school = String(fields.school).trim();
+      if (fields.avatar !== undefined) payload.avatar_url = fields.avatar;
+      if (fields.parentPhone !== undefined) payload.parent_phone = String(fields.parentPhone).trim();
+
+      const { error } = await supabase
+        .from('profiles')
+        .update(payload)
+        .eq('id', user.id);
+
+      if (error) throw error;
+
+      setUser((prev) => (prev ? {
+        ...prev,
+        ...(fields.name !== undefined ? { name: payload.full_name } : {}),
+        ...(fields.grade !== undefined ? { grade: payload.grade } : {}),
+        ...(fields.school !== undefined ? { school: payload.school } : {}),
+        ...(fields.avatar !== undefined ? { avatar: payload.avatar_url } : {}),
+        ...(fields.parentPhone !== undefined ? { parentPhone: payload.parent_phone } : {})
+      } : prev));
+
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }, [user?.id]);
+
+  // Unified Supabase Email/Password Sign In (Role is NEVER accepted from UI)
+  const loginWithSupabase = useCallback(async (email, password) => {
+    if (!isSupabaseConfigured || !supabase) {
+      return {
+        success: false,
+        error: 'نظام المصادقة (Supabase) غير مهيأ. تأكد من إعداد متغيرات البيئة VITE_SUPABASE_URL و VITE_SUPABASE_ANON_KEY.'
+      };
+    }
+
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      return { success: false, error: 'يرجى إدخال البريد الإلكتروني وكلمة المرور.' };
+    }
+
+    try {
+      setAuthError(null);
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password
       });
 
-      if (authError) throw authError;
+      if (error) {
+        if (error.message?.toLowerCase().includes('email not confirmed')) {
+          return { success: false, error: 'يرجى تأكيد بريدك الإلكتروني أولاً عبر الرابط المرسل إليك.' };
+        }
+        if (error.message?.toLowerCase().includes('invalid login credentials')) {
+          return { success: false, error: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' };
+        }
+        throw error;
+      }
 
-      if (data.user && data.session) {
-        await fetchProfile(data.user.id, data.user.email);
+      if (!data?.session || !data?.user) {
+        return { success: false, error: 'تعذر إنشاء جلسة دخول صالحة.' };
+      }
+
+      setSession(data.session);
+      const verifiedUser = await fetchAuthoritativeProfile(data.user);
+
+      if (!verifiedUser) {
+        await supabase.auth.signOut();
+        return { success: false, error: 'لم يتم العثور على ملف صلاحيات صالح لهذا الحساب.' };
+      }
+
+      if (verifiedUser.status === 'suspended') {
+        await supabase.auth.signOut();
+        resetToGuest();
+        return { success: false, error: 'تم إيقاف هذا الحساب مؤقتاً. تواصل مع إدارة المنصة.' };
       }
 
       return {
         success: true,
-        user: data.user,
-        requiresEmailConfirmation: !data.session
+        user: verifiedUser,
+        role: verifiedUser.role,
+        status: verifiedUser.status
       };
     } catch (err) {
-      setError(err.message);
-      return { success: false, error: err.message };
-    } finally {
-      setLoading(false);
+      const msg = err.message || 'حدث خطأ أثناء تسجيل الدخول.';
+      setAuthError(msg);
+      return { success: false, error: msg };
     }
-  }, [loginAs, updateProfile, fetchProfile]);
+  }, [fetchAuthoritativeProfile, resetToGuest]);
 
-  // Real Email/Password Login
-  const loginWithSupabase = useCallback(async (email, password) => {
+  // Strict Public Sign Up (Only student, parent, or pending teacher — NEVER admin)
+  const registerWithSupabase = useCallback(async ({
+    email,
+    password,
+    fullName,
+    accountType = 'student',
+    grade,
+    school,
+    parentPhone,
+    avatarUrl
+  }) => {
     if (!isSupabaseConfigured || !supabase) {
-      if (email.includes('admin')) {
-        loginAs('admin');
-      } else if (email.includes('teacher') || email.includes('omari')) {
-        loginAs('teacher');
-      } else if (email.includes('parent') || email.includes('salem')) {
-        loginAs('parent');
-      } else {
-        loginAs('student');
-      }
-      return { success: true, mode: 'demo' };
+      return {
+        success: false,
+        error: 'نظام التسجيل السحابي (Supabase) غير مهيأ في هذه البيئة.'
+      };
+    }
+
+    const allowedPublicTypes = ['student', 'parent', 'teacher'];
+    if (!allowedPublicTypes.includes(accountType)) {
+      return { success: false, error: 'نوع الحساب المطلوب غير متاح للتسجيل العام.' };
+    }
+
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(fullName || '').trim();
+
+    if (!cleanName || cleanName.length < 3) {
+      return { success: false, error: 'يرجى إدخال الاسم الكامل (3 أحرف على الأقل).' };
+    }
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      return { success: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' };
+    }
+    if (!password || password.length < 6) {
+      return { success: false, error: 'كلمة المرور يجب أن لا تقل عن 6 أحرف أو أرقام.' };
     }
 
     try {
-      setLoading(true);
-      setError(null);
-      const { data, error: authError } = await supabase.auth.signInWithPassword({
-        email,
-        password
+      setAuthError(null);
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: {
+          emailRedirectTo: typeof window !== 'undefined' ? `${window.location.origin}/login` : undefined,
+          data: {
+            full_name: cleanName,
+            role: accountType,
+            grade: grade || 'الصف السادس الابتدائي',
+            school: school || 'مدرسة رواد المعرفة',
+            parent_phone: parentPhone || '',
+            avatar_url: avatarUrl || '/assets/avatar_fahad_hero.svg'
+          }
+        }
       });
 
-      if (authError) throw authError;
-      if (data.user) {
-        await fetchProfile(data.user.id, data.user.email);
+      if (error) {
+        if (error.message?.toLowerCase().includes('already registered')) {
+          return { success: false, error: 'هذا البريد الإلكتروني مسجل بالفعل. يرجى تسجيل الدخول.' };
+        }
+        throw error;
       }
-      return { success: true, user: data.user };
-    } catch (err) {
-      setError(err.message);
-      return { success: false, error: err.message };
-    } finally {
-      setLoading(false);
-    }
-  }, [loginAs, fetchProfile]);
 
-  // Password Reset
+      // Supabase returns identities: [] when email already exists under email confirmation mode
+      if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        return {
+          success: false,
+          error: 'هذا البريد الإلكتروني مسجل مسبقاً، يمكنك تسجيل الدخول أو استعادة كلمة المرور.'
+        };
+      }
+
+      if (data?.session && data?.user) {
+        setSession(data.session);
+        const verifiedUser = await fetchAuthoritativeProfile(data.user);
+        return {
+          success: true,
+          user: verifiedUser,
+          role: verifiedUser?.role || accountType,
+          status: verifiedUser?.status || (accountType === 'teacher' ? 'pending' : 'active'),
+          requiresEmailConfirmation: false
+        };
+      }
+
+      return {
+        success: true,
+        user: data?.user || null,
+        role: accountType,
+        status: accountType === 'teacher' ? 'pending' : 'active',
+        requiresEmailConfirmation: true
+      };
+    } catch (err) {
+      const msg = err.message || 'تعذر إنشاء الحساب الجديد.';
+      setAuthError(msg);
+      return { success: false, error: msg };
+    }
+  }, [fetchAuthoritativeProfile]);
+
   const resetPassword = useCallback(async (email) => {
     if (!isSupabaseConfigured || !supabase) {
-      return { success: true, mode: 'demo' };
+      return { success: false, error: 'خدمة استعادة كلمة المرور غير متوفرة بدون ربط Supabase.' };
+    }
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      return { success: false, error: 'يرجى إدخال بريد إلكتروني صحيح.' };
     }
     try {
-      setLoading(true);
-      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: typeof window !== 'undefined' ? `${window.location.origin}/#05` : undefined
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: typeof window !== 'undefined' ? `${window.location.origin}/forgot-password` : undefined
       });
-      if (resetErr) throw resetErr;
+      if (error) throw error;
       return { success: true };
     } catch (err) {
       return { success: false, error: err.message };
-    } finally {
-      setLoading(false);
     }
   }, []);
 
   const updatePassword = useCallback(async (_currentPassword, newPassword) => {
-    if (!newPassword || newPassword.length < 6) {
-      return { success: false, error: 'كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل' };
-    }
-
     if (!isSupabaseConfigured || !supabase) {
-      setUser(prev => ({
-        ...prev,
-        passwordUpdatedAt: new Date().toISOString()
-      }));
-      return { success: true, mode: 'demo' };
+      return { success: false, error: 'خدمة تحديث كلمة المرور تتطلب اتصال Supabase.' };
     }
-
+    if (!newPassword || newPassword.length < 6) {
+      return { success: false, error: 'كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل.' };
+    }
     try {
-      setLoading(true);
-      const { error: updateErr } = await supabase.auth.updateUser({
-        password: newPassword
-      });
-      if (updateErr) throw updateErr;
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
       return { success: true };
     } catch (err) {
       return { success: false, error: err.message };
-    } finally {
-      setLoading(false);
     }
   }, []);
 
   const logout = useCallback(async () => {
-    if (isSupabaseConfigured && supabase) {
-      try {
+    try {
+      if (isSupabaseConfigured && supabase) {
         await supabase.auth.signOut();
-      } catch (err) {
-        console.warn('Signout warning:', err);
       }
+    } catch (err) {
+      console.warn('Signout warning:', err);
+    } finally {
+      clearSessionCaches();
+      resetToGuest();
     }
-    setRole('guest');
-    setUser({
-      name: 'زائر المنصة',
-      role: 'guest',
-      avatar: '/assets/avatar_robot.svg'
-    });
-  }, []);
+  }, [resetToGuest]);
+
+  const isAuthenticated = Boolean(session && user && role !== 'guest');
 
   const value = useMemo(() => ({
     role,
+    accountStatus,
     user,
-    loading,
-    error,
+    session,
+    isAuthenticated,
+    authLoading,
+    loading: authLoading,
+    authError,
+    error: authError,
     isLiveBackend,
-    loginAs,
     logout,
+    refreshProfile,
     updateProfile,
     loginWithSupabase,
     registerWithSupabase,
     resetPassword,
     updatePassword,
     canAccessScreen,
-    getDefaultDashboard,
+    canRoleAccessPath,
+    getDefaultDashboardPath,
+    getDefaultDashboard: getDefaultDashboardPath,
     getRoleNameArabic,
-    ROLE_PERMISSIONS
+    ROLE_META
   }), [
     role,
+    accountStatus,
     user,
-    loading,
-    error,
+    session,
+    isAuthenticated,
+    authLoading,
+    authError,
     isLiveBackend,
-    loginAs,
     logout,
+    refreshProfile,
     updateProfile,
     loginWithSupabase,
     registerWithSupabase,
@@ -455,5 +482,4 @@ export const AuthProvider = ({ children }) => {
   );
 };
 
-/** @returns {AuthContextValue} */
 export const useAuth = () => useContext(AuthContext);

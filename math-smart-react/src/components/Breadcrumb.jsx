@@ -1,51 +1,37 @@
 import React from 'react';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
+import { getDefaultDashboardPath, getRoleNameArabic } from '../config/rbac';
 
 export const Breadcrumb = ({ items = [], backTo = null, backLabel = null, tag = null }) => {
   const { setCurrentScreen } = useApp();
   const { role } = useAuth();
 
+  const homePath = getDefaultDashboardPath(role);
+  const roleLabel = getRoleNameArabic(role);
+
   const handleBack = () => {
-    if (backTo) {
+    if (backTo && backTo !== 'hub') {
       setCurrentScreen(backTo);
-    } else if (role === 'admin') {
-      setCurrentScreen('07');
-    } else if (role === 'teacher' || role === 'supervisor') {
-      setCurrentScreen('02');
-    } else if (role === 'parent') {
-      setCurrentScreen('16');
-    } else if (role === 'student') {
-      setCurrentScreen('13');
     } else {
-      setCurrentScreen('hub');
+      setCurrentScreen(homePath);
     }
   };
 
-  const defaultBackLabel = backLabel || (
-    backTo === '13' ? 'العودة لبوابة الطالب' :
-    backTo === '02' ? 'العودة للوحة المعلم' :
-    backTo === '07' ? 'العودة لإدارة السجلات' :
-    backTo === '16' ? 'العودة لبوابة ولي الأمر' :
-    backTo === '17' ? 'العودة للمناهج' :
-    backTo === 'hub' ? 'العودة للرئيسية' :
-    role === 'admin' ? 'العودة لإدارة السجلات' :
-    (role === 'teacher' || role === 'supervisor') ? 'العودة للوحة المعلم' :
-    role === 'parent' ? 'العودة لبوابة ولي الأمر' :
-    role === 'student' ? 'العودة لبوابة الطالب' :
-    'العودة للرئيسية'
-  );
+  const resolvedBackLabel = backLabel && backTo !== 'hub'
+    ? backLabel
+    : `العودة إلى لوحة ${roleLabel}`;
 
   return (
     <div className="platform-breadcrumb-container">
       <nav className="platform-breadcrumb-nav" aria-label="مسار التنقل">
         <button
           type="button"
-          onClick={() => setCurrentScreen('hub')}
+          onClick={() => setCurrentScreen(homePath)}
           className="breadcrumb-link breadcrumb-home"
         >
           <span>🏛️</span>
-          <span>الرئيسية</span>
+          <span>لوحة {roleLabel}</span>
         </button>
 
         {items.map((item, idx) => (
@@ -76,10 +62,10 @@ export const Breadcrumb = ({ items = [], backTo = null, backLabel = null, tag = 
           type="button"
           onClick={handleBack}
           className="breadcrumb-back-btn"
-          title={defaultBackLabel}
+          title={resolvedBackLabel}
         >
           <span>←</span>
-          <span>{defaultBackLabel}</span>
+          <span>{resolvedBackLabel}</span>
         </button>
       </div>
     </div>

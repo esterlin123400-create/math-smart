@@ -1,16 +1,19 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
-import { screensCatalog } from '../data/screensCatalog';
+import { ROLE_META, getRoleNameArabic } from '../config/rbac';
 
 export const QuickSwitcherModal = () => {
-  const { isQuickSwitcherOpen, setIsQuickSwitcherOpen, setCurrentScreen } = useApp();
-  const { role, canAccessScreen } = useAuth();
+  const navigate = useNavigate();
+  const { isQuickSwitcherOpen, setIsQuickSwitcherOpen } = useApp();
+  const { role, isAuthenticated } = useAuth();
   const [filterText, setFilterText] = useState('');
 
   useEffect(() => {
     const handleKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+        if (!isAuthenticated || role === 'guest') return;
         e.preventDefault();
         setIsQuickSwitcherOpen(prev => !prev);
       }
@@ -20,18 +23,14 @@ export const QuickSwitcherModal = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [setIsQuickSwitcherOpen]);
+  }, [setIsQuickSwitcherOpen, isAuthenticated, role]);
 
-  if (!isQuickSwitcherOpen) return null;
+  if (!isQuickSwitcherOpen || !isAuthenticated || role === 'guest') return null;
 
-  const filtered = screensCatalog
-    .filter(s => canAccessScreen ? canAccessScreen(s.id, role) : true)
-    .filter(s =>
-      s.title.includes(filterText) ||
-      s.category.includes(filterText) ||
-      s.subtitle.includes(filterText) ||
-      s.id.includes(filterText)
-    );
+  const allowedNavLinks = ROLE_META[role]?.navLinks || [];
+  const filtered = allowedNavLinks.filter(item =>
+    item.label.includes(filterText) || item.path.includes(filterText)
+  );
 
   return (
     <div
@@ -52,7 +51,7 @@ export const QuickSwitcherModal = () => {
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: '680px',
+          maxWidth: '580px',
           background: 'var(--bg-modal)',
           border: '1px solid var(--border-card)',
           borderRadius: '20px',
@@ -63,13 +62,12 @@ export const QuickSwitcherModal = () => {
           maxHeight: '80vh'
         }}
       >
-        {/* Header & Search */}
-        <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border-card)', display: 'flex', gap: '14px', alignItems: 'center' }}>
-          <span style={{ fontSize: '20px' }}>🔍</span>
+        <div style={{ padding: '18px 22px', borderBottom: '1px solid var(--border-card)', display: 'flex', gap: '12px', alignItems: 'center' }}>
+          <span style={{ fontSize: '18px' }}>🔍</span>
           <input
             type="text"
             autoFocus
-            placeholder="ابحث عن درس، أداة، حلبة تحديات، أو بوابة (مثال: 'حلبة', 'مناهج', 'معلم')..."
+            placeholder={`ابحث في صفحات ${getRoleNameArabic(role)}...`}
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
             style={{
@@ -77,7 +75,7 @@ export const QuickSwitcherModal = () => {
               background: 'none',
               border: 'none',
               color: 'var(--text-heading)',
-              fontSize: '16px',
+              fontSize: '15px',
               fontFamily: 'var(--font-ar)',
               outline: 'none'
             }}
@@ -99,25 +97,24 @@ export const QuickSwitcherModal = () => {
           </button>
         </div>
 
-        {/* Results List */}
         <div style={{ padding: '12px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '6px' }}>
           {filtered.length === 0 ? (
-            <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '14px' }}>
-              لم يتم العثور على نتيجة مطابقة للبحث &quot;{filterText}&quot;
+            <div style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '14px' }}>
+              لا توجد نتائج مطابقة ضمن صلاحيات حسابك
             </div>
           ) : (
-            filtered.map((screen) => (
+            filtered.map((item) => (
               <button
                 type="button"
-                key={screen.id}
+                key={item.path}
                 onClick={() => {
-                  setCurrentScreen(screen.id);
+                  navigate(item.path);
                   setIsQuickSwitcherOpen(false);
                 }}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '16px',
+                  gap: '14px',
                   padding: '12px 16px',
                   background: 'var(--bg-subtle)',
                   border: '1px solid transparent',
@@ -125,58 +122,15 @@ export const QuickSwitcherModal = () => {
                   color: 'var(--text-heading)',
                   cursor: 'pointer',
                   textAlign: 'right',
-                  transition: 'all 0.2s',
                   fontFamily: 'var(--font-ar)'
                 }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = 'rgba(20, 184, 166, 0.1)';
-                  e.currentTarget.style.borderColor = 'rgba(20, 184, 166, 0.45)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'var(--bg-subtle)';
-                  e.currentTarget.style.borderColor = 'transparent';
-                }}
               >
-                <div style={{
-                  width: '40px',
-                  height: '40px',
-                  borderRadius: '10px',
-                  background: 'var(--bg-subtle-strong)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '20px'
-                }}>
-                  {screen.icon}
-                </div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '14px', fontWeight: '800' }}>{screen.title}</span>
-                  </div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                    {screen.subtitle}
-                  </div>
-                </div>
-                <div style={{ fontSize: '11px', color: 'var(--accent-cyan)', fontWeight: '700' }}>
-                  {screen.category}
-                </div>
+                <span style={{ fontSize: '20px' }}>{item.icon}</span>
+                <span style={{ flex: 1, fontSize: '14px', fontWeight: '800' }}>{item.label}</span>
+                <span style={{ fontSize: '11px', color: 'var(--primary)' }}>{item.badge || getRoleNameArabic(role)}</span>
               </button>
             ))
           )}
-        </div>
-
-        {/* Footer shortcuts */}
-        <div style={{
-          padding: '12px 20px',
-          background: 'var(--bg-inset)',
-          borderTop: '1px solid var(--border-card)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          fontSize: '11px',
-          color: 'var(--text-muted)'
-        }}>
-          <span>اختر أي بوابة أو أداة للانتقال إليها مباشرة</span>
-          <span>منصة أذكياء الرياضيات الذكية</span>
         </div>
       </div>
     </div>

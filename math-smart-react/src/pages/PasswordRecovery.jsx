@@ -1,296 +1,204 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
-import { Breadcrumb } from '../components/Breadcrumb';
+import { supabase } from '../services/supabaseClient';
 
 export const PasswordRecovery = () => {
-  const { setCurrentScreen, showToast } = useApp();
+  const navigate = useNavigate();
+  const { showToast } = useApp();
   const { resetPassword, updatePassword, isLiveBackend } = useAuth();
-  const [step, setStep] = useState(1); // 1: contact, 2: OTP, 3: new pass, 4: success
-  const [contact, setContact] = useState('fahad.salem@math.edu.sa');
-  const [otp, setOtp] = useState(['1', '2', '3', '4']);
+
+  const [mode, setMode] = useState('request'); // 'request' | 'sent' | 'update' | 'done'
+  const [email, setEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const otpInputRefs = useRef([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const handleOtpChange = (index, rawVal) => {
-    const val = rawVal.replace(/\D/g, '').slice(-1);
-    const updated = [...otp];
-    updated[index] = val;
-    setOtp(updated);
-    if (val && index < 3) {
-      otpInputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const calculateStrength = (pass) => {
-    if (!pass) return { score: 0, text: 'أدخل كلمة المرور', color: 'var(--text-muted)' };
-    if (pass.length < 6) return { score: 25, text: 'ضعيفة جداً', color: '#ef4444' };
-    if (pass.length < 8) return { score: 50, text: 'متوسطة', color: '#f59e0b' };
-    if (/[A-Z]/.test(pass) && /[0-9]/.test(pass)) return { score: 100, text: 'قوية وممتازة', color: '#10b981' };
-    return { score: 75, text: 'جيدة', color: '#3b82f6' };
-  };
-
-  const strength = calculateStrength(newPassword);
-
-  const handleSendCode = async (e) => {
-    e.preventDefault();
-    if (isLiveBackend && contact.includes('@')) {
-      const res = await resetPassword(contact.trim());
-      if (res.success) {
-        setStep(2);
-        showToast(`تم إرسال رابط ورمز الاستعادة إلى ${contact}`, 'success');
-      } else {
-        showToast(res.error || 'تعذر إرسال رمز الاستعادة', 'danger');
+  // Detect Supabase PASSWORD_RECOVERY event when user clicks email reset link
+  useEffect(() => {
+    if (!supabase) return;
+    const { data: listener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setMode('update');
       }
-    } else {
-      setStep(2);
-      showToast(`تم إرسال رمز التحقق إلى ${contact}`, 'success');
-    }
-  };
+    });
+    return () => listener?.subscription?.unsubscribe();
+  }, []);
 
-  const handleVerifyOtp = (e) => {
+  const handleRequestReset = async (e) => {
     e.preventDefault();
-    if (otp.some((digit) => !digit.trim())) {
-      showToast('يرجى إدخال رمز التحقق المكون من 4 أرقام كاملاً', 'warning');
+    setErrorMsg('');
+    setSubmitting(true);
+    const res = await resetPassword(email.trim());
+    setSubmitting(false);
+
+    if (!res.success) {
+      setErrorMsg(res.error || 'تعذر إرسال رابط استعادة كلمة المرور.');
       return;
     }
-    setStep(3);
-    showToast('تم التحقق من الرمز بنجاح! أدخل كلمة المرور الجديدة', 'success');
+
+    setMode('sent');
+    showToast('تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني.', 'success');
   };
 
-  const handleResetPassword = async (e) => {
+  const handleUpdatePassword = async (e) => {
     e.preventDefault();
+    setErrorMsg('');
     if (newPassword.length < 6) {
-      showToast('كلمة المرور الجديدة يجب أن تكون 6 أحرف على الأقل!', 'warning');
+      setErrorMsg('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
       return;
     }
     if (newPassword !== confirmPassword) {
-      showToast('كلمتا المرور غير متطابقتين!', 'danger');
+      setErrorMsg('كلمتا المرور غير متطابقتين.');
       return;
     }
-    if (!isLiveBackend) {
-      await updatePassword('', newPassword);
+
+    setSubmitting(true);
+    const res = await updatePassword('', newPassword);
+    setSubmitting(false);
+
+    if (!res.success) {
+      setErrorMsg(res.error || 'تعذر تحديث كلمة المرور.');
+      return;
     }
-    setStep(4);
+
+    setMode('done');
     showToast('تم تحديث كلمة المرور بنجاح!', 'success');
   };
 
   return (
-    <div style={{ maxWidth: '560px', margin: '40px auto' }}>
-      <Breadcrumb
-        items={[
-          { label: 'تسجيل الدخول', screen: '04', icon: '🔐' },
-          { label: 'استعادة كلمة المرور (OTP)', icon: '🔑' }
-        ]}
-        backTo="04"
-        backLabel="تسجيل الدخول"
-        tag="حماية الحساب"
-      />
-
-      <div className="glass-card" style={{ padding: '36px' }}>
-        {/* Step Indicator */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '30px', position: 'relative' }}>
-          {[1, 2, 3].map((s) => (
-            <div key={s} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', zIndex: 2 }}>
-              <div style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '50%',
-                background: step >= s ? '#0d9488' : 'var(--bg-subtle-strong)',
-                color: step >= s ? '#fff' : 'var(--text-muted)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontWeight: '800',
-                fontSize: '14px',
-                border: step === s ? '2px solid #38bdf8' : 'none'
-              }}>
-                {s}
-              </div>
-              <span style={{ fontSize: '11px', color: step >= s ? 'var(--text-heading)' : 'var(--text-muted)' }}>
-                {s === 1 ? 'البريد/الهاتف' : s === 2 ? 'رمز OTP' : 'كلمة السر'}
-              </span>
-            </div>
-          ))}
+    <div style={{ maxWidth: '520px', margin: '40px auto', padding: '0 8px' }}>
+      <div className="glass-card" style={{ padding: '36px 30px', borderRadius: '26px' }}>
+        <div style={{ textAlign: 'center', marginBottom: '24px' }}>
+          <div style={{ fontSize: '42px', marginBottom: '8px' }}>🔑</div>
+          <h1 style={{ fontSize: '22px', fontWeight: '900', color: 'var(--text-heading)' }}>
+            استعادة كلمة المرور
+          </h1>
+          <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '4px' }}>
+            عبر البريد الإلكتروني الموثق في Supabase Authentication
+          </p>
         </div>
 
-        {/* STEP 1: Enter email/phone */}
-        {step === 1 && (
-          <form onSubmit={handleSendCode}>
-            <div style={{ textAlign: 'center', marginBottom: '24px' }}>
-              <div style={{ fontSize: '40px', marginBottom: '8px' }}>🔐</div>
-              <h2 style={{ fontSize: '20px', fontWeight: '800', color: 'var(--text-heading)' }}>استعادة كلمة المرور</h2>
-              <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>أدخل بريدك الإلكتروني أو رقم الجوال المرتبط بحسابك</p>
-            </div>
+        {!isLiveBackend && (
+          <div style={{
+            padding: '12px 14px',
+            borderRadius: '12px',
+            background: 'rgba(245, 158, 11, 0.12)',
+            border: '1px solid rgba(245, 158, 11, 0.35)',
+            color: '#b45309',
+            fontSize: '12px',
+            marginBottom: '16px'
+          }}>
+            ⚠️ يجب تهيئة متغيرات اتصال Supabase لتفعيل استعادة كلمة المرور.
+          </div>
+        )}
 
+        {errorMsg && (
+          <div role="alert" style={{
+            padding: '12px 14px',
+            borderRadius: '12px',
+            background: 'rgba(244, 63, 94, 0.1)',
+            border: '1px solid rgba(244, 63, 94, 0.35)',
+            color: '#e11d48',
+            fontSize: '13px',
+            fontWeight: '700',
+            marginBottom: '16px'
+          }}>
+            {errorMsg}
+          </div>
+        )}
+
+        {mode === 'request' && (
+          <form onSubmit={handleRequestReset}>
             <div className="form-group">
-              <label className="form-label">البريد الإلكتروني أو رقم الجوال:</label>
+              <label htmlFor="reset-email" className="form-label">البريد الإلكتروني المسجل:</label>
               <input
-                type="text"
+                id="reset-email"
+                type="email"
                 required
-                value={contact}
-                onChange={(e) => setContact(e.target.value)}
+                placeholder="name@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
                 className="form-input"
+                dir="ltr"
+                style={{ textAlign: 'left' }}
               />
             </div>
 
-            <button type="submit" className="btn btn-primary" style={{ width: '100%', padding: '12px' }}>
-              إرسال رمز التحقق (OTP) ✉️
+            <button
+              type="submit"
+              disabled={submitting}
+              className="btn btn-primary"
+              style={{ width: '100%', padding: '13px', borderRadius: '14px' }}
+            >
+              {submitting ? 'جاري الإرسال...' : 'إرسال رابط استعادة كلمة المرور ✉️'}
             </button>
-
-            <div style={{ marginTop: '20px', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '14px', fontSize: '13px', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                onClick={() => setCurrentScreen('04')}
-                style={{ background: 'none', border: 'none', color: '#38bdf8', cursor: 'pointer', textDecoration: 'underline' }}
-              >
-                ← العودة لدخول الطالب (04)
-              </button>
-              <span style={{ color: 'var(--text-muted)' }}>•</span>
-              <button
-                type="button"
-                onClick={() => setCurrentScreen('10')}
-                style={{ background: 'none', border: 'none', color: '#10b981', cursor: 'pointer', textDecoration: 'underline' }}
-              >
-                دخول المعلم والمشرف (10)
-              </button>
-            </div>
           </form>
         )}
 
-        {/* STEP 2: Enter 4-digit OTP */}
-        {step === 2 && (
-          <form onSubmit={handleVerifyOtp}>
-            <div style={{ textAlign: 'center', marginBottom: '24px' }}>
-              <div style={{ fontSize: '40px', marginBottom: '8px' }}>📱</div>
-              <h2 style={{ fontSize: '20px', fontWeight: '800', color: 'var(--text-heading)' }}>أدخل رمز التحقق</h2>
-              <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>أرسلنا رمزاً مكوناً من 4 أرقام إلى {contact}</p>
-            </div>
-
-            <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginBottom: '24px', direction: 'ltr' }}>
-              {[0, 1, 2, 3].map((i) => (
-                <input
-                  key={i}
-                  ref={(el) => { otpInputRefs.current[i] = el; }}
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={1}
-                  required
-                  value={otp[i]}
-                  onChange={(e) => handleOtpChange(i, e.target.value)}
-                  style={{
-                    width: '54px',
-                    height: '58px',
-                    textAlign: 'center',
-                    fontSize: '24px',
-                    fontWeight: '900',
-                    background: 'var(--bg-input)',
-                    border: '1px solid var(--border-card)',
-                    borderRadius: '12px',
-                    color: '#38bdf8',
-                    fontFamily: 'var(--font-en)'
-                  }}
-                />
-              ))}
-            </div>
-
-            <button type="submit" className="btn btn-primary" style={{ width: '100%', padding: '12px' }}>
-              تأكيد الرمز والمتابعة ➡️
+        {mode === 'sent' && (
+          <div style={{ textAlign: 'center', padding: '10px 0' }}>
+            <p style={{ fontSize: '14px', color: 'var(--text-body)', lineHeight: 1.8, marginBottom: '20px' }}>
+              أرسلنا رابط إعادة تعيين كلمة المرور إلى <strong>{email}</strong>. افتح الرسالة واتبع الرابط لتعيين كلمة مرور جديدة.
+            </p>
+            <button type="button" onClick={() => navigate('/login')} className="btn btn-primary">
+              العودة إلى تسجيل الدخول
             </button>
-
-            <div style={{ textAlign: 'center', marginTop: '16px' }}>
-              <button
-                type="button"
-                onClick={handleSendCode}
-                style={{ background: 'none', border: 'none', color: '#38bdf8', fontSize: '12px', cursor: 'pointer' }}
-              >
-                لم يصلك الرمز؟ إعادة الإرسال
-              </button>
-            </div>
-          </form>
+          </div>
         )}
 
-        {/* STEP 3: Enter New Password */}
-        {step === 3 && (
-          <form onSubmit={handleResetPassword}>
-            <div style={{ textAlign: 'center', marginBottom: '24px' }}>
-              <div style={{ fontSize: '40px', marginBottom: '8px' }}>🔑</div>
-              <h2 style={{ fontSize: '20px', fontWeight: '800', color: 'var(--text-heading)' }}>تعيين كلمة المرور الجديدة</h2>
-              <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>اختر كلمة مرور قوية تحتوي أرقاماً وحروفاً</p>
-            </div>
-
+        {mode === 'update' && (
+          <form onSubmit={handleUpdatePassword}>
             <div className="form-group">
               <label className="form-label">كلمة المرور الجديدة:</label>
               <input
                 type="password"
                 required
+                minLength={6}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="••••••••"
                 className="form-input"
+                dir="ltr"
+                style={{ textAlign: 'left' }}
               />
             </div>
-
-            {/* Password strength meter */}
-            <div style={{ marginBottom: '16px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '6px' }}>
-                <span style={{ color: 'var(--text-muted)' }}>مستوى الأمان:</span>
-                <span style={{ color: strength.color, fontWeight: '800' }}>{strength.text}</span>
-              </div>
-              <div style={{ height: '6px', background: 'var(--bg-subtle-strong)', borderRadius: '4px', overflow: 'hidden' }}>
-                <div style={{ width: `${strength.score}%`, height: '100%', background: strength.color, transition: 'all 0.3s' }} />
-              </div>
-            </div>
-
             <div className="form-group">
-              <label className="form-label">تأكيد كلمة المرور:</label>
+              <label className="form-label">تأكيد كلمة المرور الجديدة:</label>
               <input
                 type="password"
                 required
+                minLength={6}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="••••••••"
                 className="form-input"
+                dir="ltr"
+                style={{ textAlign: 'left' }}
               />
             </div>
-
-            <button type="submit" className="btn btn-success" style={{ width: '100%', padding: '12px' }}>
-              حفظ كلمة المرور وتأكيد الحساب ✅
+            <button type="submit" disabled={submitting} className="btn btn-primary" style={{ width: '100%', padding: '13px' }}>
+              {submitting ? 'جاري التحديث...' : 'حفظ كلمة المرور الجديدة'}
             </button>
           </form>
         )}
 
-        {/* STEP 4: Success */}
-        {step === 4 && (
-          <div style={{ textAlign: 'center', padding: '20px 0' }}>
-            <div style={{ fontSize: '54px', marginBottom: '16px' }}>🎉</div>
-            <h2 style={{ fontSize: '22px', fontWeight: '900', color: '#10b981', marginBottom: '8px' }}>
-              تم استعادة الحساب بنجاح!
-            </h2>
-            <p style={{ color: 'var(--text-muted)', fontSize: '14px', marginBottom: '24px' }}>
-              يمكنك الآن تسجيل الدخول بكلمة المرور الجديدة والعودة لمغامرات الرياضيات.
+        {mode === 'done' && (
+          <div style={{ textAlign: 'center' }}>
+            <p style={{ fontSize: '14px', color: '#10b981', fontWeight: '800', marginBottom: '18px' }}>
+              ✓ تم تحديث كلمة المرور بنجاح!
             </p>
-            <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                onClick={() => setCurrentScreen('04')}
-                className="btn btn-primary"
-                style={{ padding: '12px 24px' }}
-              >
-                دخول الطلاب (04) 🎒
-              </button>
-              <button
-                type="button"
-                onClick={() => setCurrentScreen('10')}
-                className="btn btn-secondary"
-                style={{ padding: '12px 24px' }}
-              >
-                دخول المعلم والمشرف (10) 👨‍🏫
-              </button>
-            </div>
+            <button type="button" onClick={() => navigate('/login')} className="btn btn-primary">
+              تسجيل الدخول الآن
+            </button>
           </div>
         )}
+
+        <div style={{ textAlign: 'center', marginTop: '20px', fontSize: '13px' }}>
+          <Link to="/login" style={{ color: 'var(--primary)', fontWeight: '700', textDecoration: 'none' }}>
+            ← العودة إلى تسجيل الدخول
+          </Link>
+        </div>
       </div>
     </div>
   );
