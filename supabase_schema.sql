@@ -223,6 +223,7 @@ create policy "Strict RBAC profile update"
   with check (auth.uid() = id or public.is_admin());
 
 drop policy if exists "Allow users to insert their profile" on public.profiles;
+drop policy if exists "Deny direct client profile insert" on public.profiles;
 -- Inserts into public.profiles happen ONLY via SECURITY DEFINER trigger on auth.users
 create policy "Deny direct client profile insert"
   on public.profiles for insert
@@ -237,12 +238,17 @@ set search_path = public
 as $$
 declare
   caller_is_admin boolean := false;
+  is_internal_xp_sync boolean := false;
 begin
   if current_setting('request.jwt.claim.role', true) = 'service_role' then
     return new;
   end if;
 
   select public.is_admin() into caller_is_admin;
+  is_internal_xp_sync := (
+    pg_trigger_depth() >= 2
+    and current_setting('app.internal_xp_update', true) = 'on'
+  );
 
   if not caller_is_admin then
     if new.role is distinct from old.role then
@@ -251,8 +257,8 @@ begin
     if new.status is distinct from old.status then
       raise exception 'Account status modification is not permitted';
     end if;
-    -- Prevent direct client manipulation of progression metrics except bounded increments via RPC/triggers
-    if new.xp is distinct from old.xp or new.level is distinct from old.level then
+    -- Prevent direct client manipulation of progression metrics except bounded increments via internal triggers
+    if not is_internal_xp_sync and (new.xp is distinct from old.xp or new.level is distinct from old.level) then
       raise exception 'Direct XP/Level modification is not permitted';
     end if;
   end if;
@@ -292,6 +298,7 @@ as $$
   limit 10;
 $$;
 
+revoke execute on function public.get_public_leaderboard() from anon;
 grant execute on function public.get_public_leaderboard() to authenticated;
 
 -- 5. Quiz Results Table & Strict RLS
@@ -312,6 +319,7 @@ create table if not exists public.quiz_results (
 alter table public.quiz_results enable row level security;
 
 drop policy if exists "Students can view their own quiz results" on public.quiz_results;
+drop policy if exists "Strict RBAC quiz results select" on public.quiz_results;
 create policy "Strict RBAC quiz results select"
   on public.quiz_results for select
   using (
@@ -345,6 +353,7 @@ declare
   next_xp integer;
 begin
   if new.earned_xp > 0 then
+    perform set_config('app.internal_xp_update', 'on', true);
     update public.profiles
     set
       xp = coalesce(xp, 0) + new.earned_xp,
@@ -352,6 +361,7 @@ begin
       updated_at = timezone('utc'::text, now())
     where id = new.student_id
     returning xp into next_xp;
+    perform set_config('app.internal_xp_update', 'off', true);
   end if;
   return new;
 end;
@@ -376,6 +386,7 @@ alter table public.badges enable row level security;
 
 drop policy if exists "Anyone can view badges" on public.badges;
 drop policy if exists "Authenticated users can view badges" on public.badges;
+drop policy if exists "Strict RBAC badges select" on public.badges;
 create policy "Strict RBAC badges select"
   on public.badges for select
   using (
@@ -386,6 +397,7 @@ create policy "Strict RBAC badges select"
   );
 
 drop policy if exists "System or owner can manage badges" on public.badges;
+drop policy if exists "Admins and teachers can grant badges" on public.badges;
 create policy "Admins and teachers can grant badges"
   on public.badges for insert
   with check (public.is_admin() or public.is_teacher_of(profile_id));
@@ -408,6 +420,7 @@ alter table public.challenge_rooms enable row level security;
 
 drop policy if exists "Anyone can view and join active challenge rooms" on public.challenge_rooms;
 drop policy if exists "Authenticated users can view active challenge rooms" on public.challenge_rooms;
+drop policy if exists "Active students and admins view challenge rooms" on public.challenge_rooms;
 create policy "Active students and admins view challenge rooms"
   on public.challenge_rooms for select
   using (
@@ -424,6 +437,7 @@ create policy "Active students and admins view challenge rooms"
   );
 
 drop policy if exists "Authenticated users can create challenge rooms" on public.challenge_rooms;
+drop policy if exists "Active students can create challenge rooms" on public.challenge_rooms;
 create policy "Active students can create challenge rooms"
   on public.challenge_rooms for insert
   with check (
@@ -539,6 +553,11 @@ drop policy if exists "Notifications RBAC select" on public.notifications;
 create policy "Notifications RBAC select"
   on public.notifications for select
   using (auth.uid() = user_id or public.is_admin());
+
+drop policy if exists "Notifications RBAC insert" on public.notifications;
+create policy "Notifications RBAC insert"
+  on public.notifications for insert
+  with check (public.is_admin() or public.is_teacher_of(user_id));
 
 drop policy if exists "Notifications RBAC update" on public.notifications;
 create policy "Notifications RBAC update"
